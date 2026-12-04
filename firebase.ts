@@ -1,8 +1,11 @@
 import { initializeApp } from "firebase/app";
+import { getAuth } from "firebase/auth";
 import { getFirestore } from "firebase/firestore";
 import { getStorage } from "firebase/storage";
 
-// Your web app's Firebase configuration
+// Your web app's Firebase configuration. These values are public by design:
+// access is controlled by Firebase Authentication plus firestore.rules and
+// storage.rules, not by keeping this config secret.
 const firebaseConfig = {
   apiKey: "AIzaSyAzy5WSDJ8gc_WKPHb0GwrxLeIbslbem-U",
   authDomain: "moscowmix-web.firebaseapp.com",
@@ -16,6 +19,7 @@ const firebaseConfig = {
 // Initialize Firebase
 const app = initializeApp(firebaseConfig);
 
-// Export the Database and Storage so the rest of the app can use them
+// Export the Auth, Database and Storage so the rest of the app can use them
+export const auth = getAuth(app);
 export const db = getFirestore(app);
 export const storage = getStorage(app);

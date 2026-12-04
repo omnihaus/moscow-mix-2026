@@ -80,13 +80,13 @@ export interface BrandStory {
   heroImage?: string;
 }
 
+// The signed-in admin. Accounts live in Firebase Authentication; the allowed
+// emails are listed in lib/admin-access.ts.
 export interface AdminUser {
   id: string;
   name: string;
-  email: string; // Used as login username
-  password: string;
+  email: string;
   role: 'owner' | 'admin' | 'writer';
-  createdAt: string;
 }
 
 export interface SiteConfig {
@@ -96,7 +96,4 @@ export interface SiteConfig {
   products: Product[];
   blogPosts: BlogPost[];
   story: BrandStory;
-  adminPassword?: string; // Legacy - kept for backward compatibility
-  passwordHint?: string;
-  adminUsers?: AdminUser[]; // New multi-user system
 }

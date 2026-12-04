@@ -1,0 +1,20 @@
+rules_version = '2';
+
+// Storage rules for the moscowmix-web project.
+// Publish in Firebase console > Storage > Rules (or `firebase deploy --only storage`).
+// The admin list must match lib/admin-access.ts.
+service firebase.storage {
+  match /b/{bucket}/o {
+    function isAdmin() {
+      return request.auth != null
+        && request.auth.token.email in ['ash@omnihaus.co', 'cheryl@omnihaus.co'];
+    }
+
+    // Product, journal and site images are public; only admins can upload or delete.
+    match /{allPaths=**} {
+      allow read: if true;
+      allow write: if isAdmin()
+        && (request.resource == null || request.resource.size < 25 * 1024 * 1024);
+    }
+  }
+}

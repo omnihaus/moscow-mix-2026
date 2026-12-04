@@ -2,10 +2,18 @@
 'use client';
 
 import React, { createContext, useContext, useState, useEffect, ReactNode } from 'react';
-import { SiteConfig, Product, BlogPost, SiteAssets, BrandStory, AdminUser } from '../types';
+import { SiteConfig, Product, BlogPost, SiteAssets, BrandStory } from '../types';
 import { PRODUCTS, ASSETS, BLOG_POSTS, DEFAULT_STORY } from '../constants';
-import { db } from '../firebase.ts';
-import { collection, doc, getDoc, getDocs, setDoc, writeBatch } from "firebase/firestore";
+import { auth, db } from '../firebase.ts';
+import { collection, deleteField, doc, getDoc, getDocs, setDoc, writeBatch } from "firebase/firestore";
+
+// Old versions stored admin logins in this public document. Every save now
+// deletes those fields; admin accounts live in Firebase Authentication.
+const REMOVE_LEGACY_CREDENTIALS = {
+  adminPassword: deleteField(),
+  passwordHint: deleteField(),
+  adminUsers: deleteField(),
+};
 
 const DEFAULT_CONFIG: SiteConfig = {
   heroHeadline: "Where Craft Meets <br/> Elemental Power",
@@ -14,18 +22,6 @@ const DEFAULT_CONFIG: SiteConfig = {
   products: PRODUCTS,
   blogPosts: BLOG_POSTS,
   story: DEFAULT_STORY,
-  adminPassword: 'admin', // Legacy - kept for backward compatibility
-  passwordHint: 'Default is admin',
-  adminUsers: [
-    {
-      id: 'admin-default',
-      name: 'Admin',
-      email: 'admin',
-      password: 'admin',
-      role: 'owner',
-      createdAt: new Date().toISOString()
-    }
-  ]
 };
 
 interface SiteConfigContextType {
@@ -45,10 +41,6 @@ interface SiteConfigContextType {
   forceSyncToCloud: () => Promise<{ success: boolean; message: string }>;
   isLoading: boolean;
   isSaving: boolean;
-  verifyAdminPassword: (input: string) => boolean;
-  changeAdminPassword: (newPass: string, newHint?: string) => void;
-  addAdminUser: (user: AdminUser) => void;
-  removeAdminUser: (userId: string) => void;
 }
 
 // Helper: Recursively remove undefined values from an object
@@ -213,9 +205,6 @@ export const SiteConfigProvider = ({
           story: { ...DEFAULT_CONFIG.story, ...(firebaseData.story || {}) },
           products: firebaseData.products && firebaseData.products.length > 0 ? firebaseData.products : DEFAULT_CONFIG.products,
           blogPosts: firebasePosts.length > 0 ? firebasePosts : DEFAULT_CONFIG.blogPosts,
-          adminPassword: firebaseData.adminPassword || 'admin',
-          passwordHint: firebaseData.passwordHint || 'Default is admin',
-          adminUsers: firebaseData.adminUsers && firebaseData.adminUsers.length > 0 ? firebaseData.adminUsers : DEFAULT_CONFIG.adminUsers
         });
       } else {
         // First time run: Upload default data to Firebase so it exists next time
@@ -235,6 +224,8 @@ export const SiteConfigProvider = ({
 
   // Auto-publish scheduled posts when their scheduled time has passed
   const checkAndPublishScheduledPosts = async () => {
+    // Only a signed-in admin can write to Firestore (see firestore.rules).
+    if (!auth.currentUser) return;
     const now = new Date();
     const postsToPublish = config.blogPosts.filter(post =>
       post.status === 'scheduled' &&
@@ -295,7 +286,7 @@ export const SiteConfigProvider = ({
       const docRef = doc(db, "moscow_mix", "live_site");
       // Remove undefined values - Firestore doesn't accept them
       const { blogPosts: _blogPosts, ...siteSettings } = newConfig;
-      const sanitizedConfig = removeUndefined(siteSettings);
+      const sanitizedConfig = { ...removeUndefined(siteSettings), ...REMOVE_LEGACY_CREDENTIALS };
       await setDoc(docRef, sanitizedConfig, { merge: true });
 
       const saveTime = Date.now() - startTime;
@@ -464,54 +455,18 @@ export const SiteConfigProvider = ({
     saveToFirebase(newConfig);
   };
 
-  const changeAdminPassword = (newPass: string, newHint?: string) => {
-    const newConfig = {
-      ...config,
-      adminPassword: newPass,
-      passwordHint: newHint || config.passwordHint
-    };
-    setConfig(newConfig);
-    saveToFirebase(newConfig);
-  };
-
-  const verifyAdminPassword = (input: string) => {
-    // Check the config state (which is synced with Cloud)
-    return input === (config.adminPassword || 'admin');
-  };
-
-  const addAdminUser = (user: AdminUser) => {
-    const existingUsers = config.adminUsers || [];
-    const newConfig = {
-      ...config,
-      adminUsers: [...existingUsers, user]
-    };
-    setConfig(newConfig);
-    saveToFirebase(newConfig);
-  };
-
-  const removeAdminUser = (userId: string) => {
-    const existingUsers = config.adminUsers || [];
-    const newConfig = {
-      ...config,
-      adminUsers: existingUsers.filter(u => u.id !== userId)
-    };
-    setConfig(newConfig);
-    saveToFirebase(newConfig);
-  };
-
   // EMERGENCY: Force sync current config to Firebase (bypasses all checks)
   const forceSyncToCloud = async (): Promise<{ success: boolean; message: string }> => {
     console.log('FORCE SYNC: Pushing ALL current data to Firebase...');
     console.log('Current data:', {
       blogPosts: config.blogPosts?.length || 0,
       products: config.products?.length || 0,
-      adminUsers: config.adminUsers?.length || 0
     });
 
     try {
       const batch = writeBatch(db);
       const { blogPosts: _blogPosts, ...siteSettings } = config;
-      batch.set(doc(db, "moscow_mix", "live_site"), removeUndefined(siteSettings), { merge: true });
+      batch.set(doc(db, "moscow_mix", "live_site"), { ...removeUndefined(siteSettings), ...REMOVE_LEGACY_CREDENTIALS }, { merge: true });
       config.blogPosts.forEach(post => {
         batch.set(doc(db, "moscow_mix", "live_site", "posts", post.id), removeUndefined({ ...post, storageUpdatedAt: new Date().toISOString() }));
       });
@@ -544,10 +499,6 @@ export const SiteConfigProvider = ({
       forceSyncToCloud,
       isLoading,
       isSaving,
-      verifyAdminPassword,
-      changeAdminPassword,
-      addAdminUser,
-      removeAdminUser
     }}>
       {children}
     </SiteConfigContext.Provider>
