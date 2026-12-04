@@ -41,23 +41,6 @@ export default function FAQSection({
         setOpenIndex(openIndex === index ? null : index);
     };
 
-    // Inject FAQ schema into the page
-    React.useEffect(() => {
-        const existingScript = document.getElementById('faq-schema');
-        if (existingScript) existingScript.remove();
-
-        const script = document.createElement('script');
-        script.id = 'faq-schema';
-        script.type = 'application/ld+json';
-        script.text = JSON.stringify(generateFAQSchema(faqs));
-        document.head.appendChild(script);
-
-        return () => {
-            const scriptToRemove = document.getElementById('faq-schema');
-            if (scriptToRemove) scriptToRemove.remove();
-        };
-    }, [faqs]);
-
     const bgColor = theme === 'dark' ? 'bg-stone-950' : 'bg-stone-100';
     const borderColor = theme === 'dark' ? 'border-stone-800' : 'border-stone-300';
     const textColor = theme === 'dark' ? 'text-white' : 'text-stone-900';
@@ -66,6 +49,11 @@ export default function FAQSection({
 
     return (
         <section className={`py-24 px-6 ${bgColor} border-t ${borderColor}`}>
+            {/* Rendered on the server so crawlers that skip JavaScript still see it. */}
+            <script
+                type="application/ld+json"
+                dangerouslySetInnerHTML={{ __html: JSON.stringify(generateFAQSchema(faqs)).replace(/</g, '\\u003c') }}
+            />
             <div className="max-w-4xl mx-auto">
                 {/* Header */}
                 <div className="text-center mb-16">
@@ -129,7 +117,7 @@ export const HOMEPAGE_FAQS: FAQItem[] = [
     },
     {
         question: "Are copper mugs safe to drink from?",
-        answer: "Absolutely. Our copper drinkware is food-safe and naturally antimicrobial. Copper has been used for drinking vessels for thousands of years. The copper naturally eliminates 99.9% of bacteria on contact."
+        answer: "Our mugs are made from solid, food-grade copper, a material used for drinking vessels for thousands of years. They are designed for cold drinks: hand wash them, dry them promptly, and don't leave acidic drinks standing in them for long periods."
     },
     {
         question: "How do I clean and care for my copper mug?",
@@ -200,11 +188,11 @@ export const COPPER_MUG_FAQS: FAQItem[] = [
 export const COPPER_BOTTLE_FAQS: FAQItem[] = [
     {
         question: "What are the benefits of drinking water from a copper bottle?",
-        answer: "Copper bottles offer natural antimicrobial properties—copper ions eliminate 99.9% of bacteria. In Ayurvedic tradition, storing water in copper overnight is believed to balance the body's pH and aid digestion. Copper is also an essential trace mineral."
+        answer: "Storing water in copper vessels is a centuries-old practice in Ayurvedic tradition, and many people simply prefer the ritual and the softer taste. A pure copper bottle is also durable, plastic-free, and develops a beautiful natural patina over time."
     },
     {
         question: "How long should I store water in a copper bottle?",
-        answer: "For optimal benefits, store water for 6-8 hours or overnight. This allows copper ions to naturally infuse into the water. You can drink 1-2 glasses of copper-charged water daily."
+        answer: "Traditionally, water is stored in copper for 6-8 hours or overnight. Use plain water only, empty and rinse the bottle daily, and clean it weekly."
     },
     {
         question: "Can I put hot water or juice in my copper bottle?",
@@ -228,11 +216,11 @@ export const COPPER_BOTTLE_FAQS: FAQItem[] = [
 export const COPPER_JUG_FAQS: FAQItem[] = [
     {
         question: "What is a copper water jug used for?",
-        answer: "Copper jugs are traditionally used to store drinking water overnight, allowing natural copper ions to purify and mineralize the water. They also make elegant serving pitchers for water, cocktails, or table service."
+        answer: "Copper jugs are traditionally used in India to store drinking water overnight, a practice rooted in Ayurveda. They also make elegant serving pitchers for water and table service."
     },
     {
         question: "How do I store water in my copper jug?",
-        answer: "Fill the jug with filtered water in the evening and cover with the included lid. Let it sit for 6-8 hours or overnight. In the morning, drink 1-2 glasses on an empty stomach for maximum benefit."
+        answer: "Fill the jug with filtered water in the evening and cover it with the included lid. Traditionally the water is left for 6-8 hours or overnight and enjoyed the next morning. Store plain water only."
     },
     {
         question: "How much water does the 2-liter jug hold?",

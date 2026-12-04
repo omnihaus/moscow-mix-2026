@@ -6,8 +6,11 @@ import {
   ADMIN_SESSION_COOKIE,
   verifyAdminSession,
 } from '../../../lib/admin-session';
-import { verifyAdminCredentials } from '../../../lib/site-data';
+import { verifyAdminIdToken } from '../../../lib/admin-access';
 
+// Creates the server session used by the AI tools after the browser has signed
+// in with Firebase Authentication. The ID token is checked with Google, so a
+// session can only be created by a real, signed-in admin account.
 export default async function handler(req: NextApiRequest, res: NextApiResponse) {
   const secret = process.env.ADMIN_AI_SECRET;
   if (!secret) return res.status(503).json({ error: 'Admin AI sessions are not configured in Vercel.' });
@@ -23,11 +26,8 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
 
   if (req.method !== 'POST') return res.status(405).json({ error: 'Method not allowed' });
 
-  const email = String(req.body?.email || '');
-  const password = String(req.body?.password || '');
-  if (!(await verifyAdminCredentials(email, password))) {
-    return res.status(401).json({ error: 'Invalid Admin username or password.' });
-  }
+  const email = await verifyAdminIdToken(String(req.body?.idToken || ''));
+  if (!email) return res.status(401).json({ error: 'This account is not allowed to use the Admin.' });
 
   res.setHeader('Set-Cookie', adminSessionCookie(createAdminSession(email, secret)));
   return res.status(200).json({ authenticated: true });

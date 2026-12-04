@@ -22,7 +22,10 @@ export default function Home() {
             title="Pure Copper Mugs and Natural Fire Starters"
             description="Moscow Mix creates solid 100% pure copper mugs and natural fire starters with authenticity and purity at their core. No plated copper, no fillers, no synthetic shortcuts."
             url="https://www.moscowmix.com"
-            schemaData={generateOrganizationSchema()}
+            schemaData={[
+               generateOrganizationSchema(),
+               { '@context': 'https://schema.org', '@type': 'WebSite', name: 'Moscow Mix', url: 'https://www.moscowmix.com/' },
+            ]}
          />
          <Hero />
 

@@ -37,24 +37,7 @@ export function generateBreadcrumbSchema(items: BreadcrumbItem[]) {
 }
 
 export default function Breadcrumbs({ items, className = "" }: BreadcrumbsProps) {
-    // Inject Breadcrumb schema into the page
-    React.useEffect(() => {
-        if (items.length === 0) return;
-
-        const existingScript = document.getElementById('breadcrumb-schema');
-        if (existingScript) existingScript.remove();
-
-        const script = document.createElement('script');
-        script.id = 'breadcrumb-schema';
-        script.type = 'application/ld+json';
-        script.text = JSON.stringify(generateBreadcrumbSchema(items));
-        document.head.appendChild(script);
-
-        return () => {
-            const scriptToRemove = document.getElementById('breadcrumb-schema');
-            if (scriptToRemove) scriptToRemove.remove();
-        };
-    }, [items]);
+    // BreadcrumbList JSON-LD is server-rendered by each page (see components/SEO.tsx).
 
     if (items.length === 0) return null;
 

@@ -3,7 +3,9 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { useSiteConfig } from '../../context/SiteConfigContext';
 import { Product, BlogPost, ProductCategory, AdminUser } from '../../types';
-import { storage } from '../../firebase';
+import { auth, storage } from '../../firebase';
+import { onAuthStateChanged, sendPasswordResetEmail, signInWithEmailAndPassword, signOut, type User as FirebaseUser } from 'firebase/auth';
+import { ADMIN_EMAILS, isAdminEmail } from '../../lib/admin-access';
 // FIXED: Import storage functions ONLY from firebase/storage
 import { ref as storageRef, uploadBytes, getDownloadURL } from "firebase/storage";
 import Link from 'next/link';
@@ -17,7 +19,7 @@ import {
 } from 'lucide-react';
 
 const AdminPanel = () => {
-  const { config, updateHeroText, updateAssets, addProduct, updateProduct, deleteProduct, reorderProduct, addBlogPost, updateBlogPost, deleteBlogPost, updateStory, verifyAdminPassword, changeAdminPassword, addAdminUser, removeAdminUser, forceSyncToCloud } = useSiteConfig();
+  const { config, updateHeroText, updateAssets, addProduct, updateProduct, deleteProduct, reorderProduct, addBlogPost, updateBlogPost, deleteBlogPost, updateStory, forceSyncToCloud } = useSiteConfig();
   const [isAuthenticated, setIsAuthenticated] = useState(false);
   const [loginEmail, setLoginEmail] = useState('');
   const [passwordInput, setPasswordInput] = useState('');
@@ -27,11 +29,7 @@ const AdminPanel = () => {
   const [showApiKey, setShowApiKey] = useState(false);
   const [openAiConfigured, setOpenAiConfigured] = useState<boolean | null>(null);
 
-  // Password Change State
-  const [isChangingPass, setIsChangingPass] = useState(false);
-  const [newPass, setNewPass] = useState('');
-  const [newHint, setNewHint] = useState('');
-  const [showHint, setShowHint] = useState(false);
+  const [isSigningIn, setIsSigningIn] = useState(false);
 
   // Local state for Hero editing
   const [heroHead, setHeroHead] = useState(config.heroHeadline);
@@ -101,71 +99,78 @@ const AdminPanel = () => {
     throw new Error('OpenAI generation failed after two attempts.');
   };
 
-  const establishAdminSession = async () => {
+  // Firebase Authentication checks the password. The server then confirms the
+  // ID token with Google before creating the session used by the AI tools.
+  const establishAdminSession = async (user: FirebaseUser) => {
+    const idToken = await user.getIdToken();
     const response = await fetch('/api/admin/session', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email: loginEmail, password: passwordInput }),
+      body: JSON.stringify({ idToken }),
     });
-    const data = await response.json();
+    const data = await response.json().catch(() => ({}));
     if (!response.ok || !data.authenticated) throw new Error(data.error || 'Unable to create a secure Admin session.');
   };
 
+  const enterAdmin = async (user: FirebaseUser) => {
+    if (!isAdminEmail(user.email)) {
+      await signOut(auth);
+      alert('This account is not allowed to use the Admin.');
+      return;
+    }
+    try {
+      await establishAdminSession(user);
+    } catch (error) {
+      // Content editing still works without it; only the AI tools need this session.
+      console.warn(error instanceof Error ? error.message : error);
+    }
+    const email = String(user.email).toLowerCase();
+    setCurrentUser({ id: user.uid, name: email.split('@')[0], email, role: 'owner' });
+    setIsAuthenticated(true);
+  };
+
+  // Stay signed in across page reloads.
+  useEffect(() => {
+    const unsubscribe = onAuthStateChanged(auth, (user) => {
+      if (user && isAdminEmail(user.email)) enterAdmin(user);
+    });
+    return unsubscribe;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
-
-    // Get admin users (with fallback to empty array)
-    const adminUsers = config.adminUsers || [];
-
-    // Check against adminUsers first
-    const matchedUser = adminUsers.find(
-      user => user.email.toLowerCase() === loginEmail.toLowerCase() && user.password === passwordInput
-    );
-
-    if (matchedUser) {
-      try {
-        await establishAdminSession();
-      } catch (error) {
-        alert(error instanceof Error ? error.message : 'Unable to create a secure Admin session.');
-        return;
-      }
-      setIsAuthenticated(true);
-      setCurrentUser(matchedUser);
-      // Writers go directly to Journal tab
-      if (matchedUser.role === 'writer') {
-        setActiveTab('journal');
-      }
-      return;
+    setIsSigningIn(true);
+    try {
+      const credential = await signInWithEmailAndPassword(auth, loginEmail.trim(), passwordInput);
+      await enterAdmin(credential.user);
+      setPasswordInput('');
+    } catch {
+      alert('Invalid email or password');
+    } finally {
+      setIsSigningIn(false);
     }
-
-    // Fallback: Check legacy single password (for backward compatibility)
-    if (loginEmail.toLowerCase() === 'admin' && verifyAdminPassword(passwordInput)) {
-      try {
-        await establishAdminSession();
-      } catch (error) {
-        alert(error instanceof Error ? error.message : 'Unable to create a secure Admin session.');
-        return;
-      }
-      setIsAuthenticated(true);
-      setCurrentUser({
-        id: 'legacy-admin',
-        name: 'Admin',
-        email: 'admin',
-        password: '',
-        role: 'owner',
-        createdAt: ''
-      });
-      return;
-    }
-
-    alert('Invalid email or password');
   };
 
   const handleLogout = async () => {
     await fetch('/api/admin/session', { method: 'DELETE' }).catch(() => undefined);
+    await signOut(auth).catch(() => undefined);
     setIsAuthenticated(false);
     setCurrentUser(null);
     setPasswordInput('');
+  };
+
+  const handlePasswordReset = async (email: string) => {
+    if (!isAdminEmail(email)) {
+      alert('Enter your admin email address first.');
+      return;
+    }
+    try {
+      await sendPasswordResetEmail(auth, email.trim());
+    } catch {
+      // Same message either way, so the form doesn't reveal which emails exist.
+    }
+    alert(`If ${email.trim()} is an admin account, a password reset link is on its way.`);
   };
 
   const handleSaveApiKey = async () => {
@@ -192,15 +197,6 @@ const AdminPanel = () => {
       const message = error instanceof Error ? error.message : 'Unable to verify the access code.';
       alert(`AI access was not saved: ${message}`);
     }
-  };
-
-  const handleSaveCredentials = () => {
-    if (!newPass.trim()) return alert("Password cannot be empty");
-    changeAdminPassword(newPass, newHint);
-    setIsChangingPass(false);
-    setNewPass('');
-    setNewHint('');
-    alert("Credentials updated successfully.");
   };
 
   // --- FIREBASE UPLOAD HELPERS ---
@@ -1189,8 +1185,8 @@ Use scores from 0-100. When no person is visible, set humanAnatomyScore to 100. 
           {/* Email/Username Field */}
           <div className="relative mb-4">
             <input
-              type="text"
-              placeholder="Email or Username"
+              type="email"
+              placeholder="Email"
               className="w-full bg-stone-950 border border-stone-800 p-4 pl-12 text-white focus:border-copper-500 outline-none"
               value={loginEmail}
               onChange={(e) => setLoginEmail(e.target.value)}
@@ -1212,17 +1208,11 @@ Use scores from 0-100. When no person is visible, set humanAnatomyScore to 100. 
             <Key className="absolute left-4 top-1/2 -translate-y-1/2 text-stone-600" size={18} />
           </div>
 
-          <button className="w-full bg-copper-600 hover:bg-copper-500 text-white font-bold py-4 uppercase tracking-widest transition-colors">Login</button>
+          <button disabled={isSigningIn} className="w-full bg-copper-600 hover:bg-copper-500 disabled:opacity-60 text-white font-bold py-4 uppercase tracking-widest transition-colors">{isSigningIn ? 'Signing in…' : 'Login'}</button>
 
-          <button type="button" onClick={() => setShowHint(!showHint)} className="w-full text-center text-xs text-stone-500 hover:text-copper-400 mt-4 underline">
-            {showHint ? "Hide Hint" : "Forgot Password? Show Hint"}
+          <button type="button" onClick={() => handlePasswordReset(loginEmail)} className="w-full text-center text-xs text-stone-500 hover:text-copper-400 mt-4 underline">
+            Forgot password? Email me a reset link
           </button>
-
-          {showHint && (
-            <div className="mt-2 p-3 bg-stone-800 rounded border border-stone-700 text-center animate-fade-in">
-              <p className="text-stone-400 text-xs">Default: <span className="text-white font-bold tracking-wide">admin / admin</span></p>
-            </div>
-          )}
         </form>
       </div>
     );
@@ -1892,38 +1882,10 @@ Use scores from 0-100. When no person is visible, set humanAnatomyScore to 100. 
               <h1 className="text-3xl font-serif text-white mb-8">Settings</h1>
               <div className="bg-stone-900 p-8 border border-stone-800 rounded-lg space-y-6">
                 <h3 className="text-white font-serif text-xl">Admin Security</h3>
-                {isChangingPass ? (
-                  <div className="space-y-4">
-                    <div className="grid grid-cols-1 gap-4">
-                      <div className="space-y-2">
-                        <label className="text-[10px] uppercase tracking-widest text-stone-500 font-bold">New Password</label>
-                        <input
-                          type="text"
-                          placeholder="Enter new password"
-                          className="w-full bg-stone-950 border border-stone-800 p-3 text-white focus:border-copper-500 outline-none"
-                          value={newPass}
-                          onChange={(e) => setNewPass(e.target.value)}
-                        />
-                      </div>
-                      <div className="space-y-2">
-                        <label className="text-[10px] uppercase tracking-widest text-stone-500 font-bold">Password Hint</label>
-                        <input
-                          type="text"
-                          placeholder="e.g. Favorite color"
-                          className="w-full bg-stone-950 border border-stone-800 p-3 text-white focus:border-copper-500 outline-none"
-                          value={newHint}
-                          onChange={(e) => setNewHint(e.target.value)}
-                        />
-                      </div>
-                    </div>
-                    <div className="flex gap-2">
-                      <button onClick={handleSaveCredentials} className="bg-copper-600 hover:bg-copper-500 text-white px-4 py-2 text-xs font-bold uppercase tracking-widest flex items-center gap-2"><Check size={14} /> Save Credentials</button>
-                      <button onClick={() => { setIsChangingPass(false); setNewPass(''); setNewHint(''); }} className="bg-stone-800 hover:bg-stone-700 text-white px-4 py-2 text-xs font-bold uppercase tracking-widest flex items-center gap-2"><XIcon size={14} /> Cancel</button>
-                    </div>
-                  </div>
-                ) : (
-                  <button onClick={() => setIsChangingPass(true)} className="w-full bg-stone-800 hover:bg-stone-700 text-white py-3 px-4 rounded text-sm font-bold">Update Admin Credentials</button>
-                )}
+                <p className="text-stone-400 text-sm">
+                  Signed in as <span className="text-white">{currentUser?.email}</span>. Passwords are managed by Firebase Authentication and are never stored in the site's content.
+                </p>
+                <button onClick={() => currentUser && handlePasswordReset(currentUser.email)} className="w-full bg-stone-800 hover:bg-stone-700 text-white py-3 px-4 rounded text-sm font-bold">Email Me a Password Change Link</button>
               </div>
               <div className="bg-stone-900 p-8 border border-stone-800 rounded-lg space-y-6">
                 <h3 className="text-white font-serif text-xl">OpenAI Configuration</h3>
@@ -1966,7 +1928,6 @@ Use scores from 0-100. When no person is visible, set humanAnatomyScore to 100. 
                   <ul className="text-white mt-2 space-y-1">
                     <li>• <strong>{config.blogPosts?.length || 0}</strong> Journal Posts</li>
                     <li>• <strong>{config.products?.length || 0}</strong> Products</li>
-                    <li>• <strong>{config.adminUsers?.length || 0}</strong> Team Members</li>
                   </ul>
                 </div>
                 <button
@@ -1985,143 +1946,20 @@ Use scores from 0-100. When no person is visible, set humanAnatomyScore to 100. 
 
           {activeTab === 'team' && (
             <div className="max-w-3xl mx-auto space-y-8 animate-fade-in">
-              <div className="flex justify-between items-center">
-                <h1 className="text-3xl font-serif text-white">Team Management</h1>
-                <span className="text-xs text-stone-500 uppercase tracking-widest">
-                  Logged in as: <span className="text-copper-400">{currentUser?.name || 'Admin'}</span>
-                </span>
-              </div>
-
-              {/* Add New Team Member */}
-              <div className="bg-stone-900 p-8 border border-stone-800 rounded-lg space-y-6">
-                <h3 className="text-white font-serif text-xl flex items-center gap-2">
-                  <Plus size={20} className="text-copper-500" /> Add Team Member
-                </h3>
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                  <div className="space-y-2">
-                    <label className="text-[10px] uppercase tracking-widest text-stone-500 font-bold">Name</label>
-                    <input
-                      type="text"
-                      id="team-new-name"
-                      placeholder="John Doe"
-                      className="w-full bg-stone-950 border border-stone-800 p-3 text-white focus:border-copper-500 outline-none"
-                    />
-                  </div>
-                  <div className="space-y-2">
-                    <label className="text-[10px] uppercase tracking-widest text-stone-500 font-bold">Email / Username</label>
-                    <input
-                      type="text"
-                      id="team-new-email"
-                      placeholder="john@example.com"
-                      className="w-full bg-stone-950 border border-stone-800 p-3 text-white focus:border-copper-500 outline-none"
-                    />
-                  </div>
-                  <div className="space-y-2">
-                    <label className="text-[10px] uppercase tracking-widest text-stone-500 font-bold">Password</label>
-                    <input
-                      type="text"
-                      id="team-new-password"
-                      placeholder="Create a password"
-                      className="w-full bg-stone-950 border border-stone-800 p-3 text-white focus:border-copper-500 outline-none"
-                    />
-                  </div>
-                  <div className="space-y-2">
-                    <label className="text-[10px] uppercase tracking-widest text-stone-500 font-bold">Role</label>
-                    <select
-                      id="team-new-role"
-                      className="w-full bg-stone-950 border border-stone-800 p-3 text-white focus:border-copper-500 outline-none"
-                    >
-                      <option value="writer">Blog Writer</option>
-                      <option value="admin">Admin</option>
-                      <option value="owner">Owner</option>
-                    </select>
-                  </div>
-                </div>
-                <button
-                  onClick={() => {
-                    const nameEl = document.getElementById('team-new-name') as HTMLInputElement;
-                    const emailEl = document.getElementById('team-new-email') as HTMLInputElement;
-                    const passwordEl = document.getElementById('team-new-password') as HTMLInputElement;
-                    const roleEl = document.getElementById('team-new-role') as HTMLSelectElement;
-
-                    if (!nameEl.value || !emailEl.value || !passwordEl.value) {
-                      alert('Please fill in all fields');
-                      return;
-                    }
-
-                    const existingUsers = config.adminUsers || [];
-                    if (existingUsers.some(u => u.email.toLowerCase() === emailEl.value.toLowerCase())) {
-                      alert('A user with this email already exists');
-                      return;
-                    }
-
-                    const newUser: AdminUser = {
-                      id: `admin-${Date.now()}`,
-                      name: nameEl.value,
-                      email: emailEl.value,
-                      password: passwordEl.value,
-                      role: roleEl.value as 'admin' | 'owner',
-                      createdAt: new Date().toISOString()
-                    };
-
-                    addAdminUser(newUser);
-
-                    nameEl.value = '';
-                    emailEl.value = '';
-                    passwordEl.value = '';
-                    alert('Team member added successfully!');
-                  }}
-                  className="w-full bg-copper-600 hover:bg-copper-500 text-white py-3 px-4 rounded text-sm font-bold uppercase tracking-widest flex items-center justify-center gap-2"
-                >
-                  <Plus size={16} /> Add Team Member
-                </button>
-              </div>
-
-              {/* Team Members List */}
-              <div className="bg-stone-900 p-8 border border-stone-800 rounded-lg space-y-6">
-                <h3 className="text-white font-serif text-xl flex items-center gap-2">
-                  <Users size={20} className="text-copper-500" /> Current Team Members
-                </h3>
-
-                <div className="space-y-3">
-                  {(config.adminUsers || []).map(user => (
-                    <div key={user.id} className="flex items-center justify-between p-4 bg-stone-950 border border-stone-800 rounded">
-                      <div className="flex items-center gap-4">
-                        <div className="w-10 h-10 bg-copper-900/30 rounded-full flex items-center justify-center">
-                          <User size={18} className="text-copper-400" />
-                        </div>
-                        <div>
-                          <p className="text-white font-medium">{user.name}</p>
-                          <p className="text-stone-500 text-xs">{user.email}</p>
-                        </div>
-                        <span className={`px-2 py-1 text-[10px] uppercase tracking-widest font-bold rounded ${user.role === 'owner' ? 'bg-amber-900/30 text-amber-400' :
-                          user.role === 'writer' ? 'bg-green-900/30 text-green-400' :
-                            'bg-stone-800 text-stone-400'
-                          }`}>
-                          {user.role === 'writer' ? 'Blog Writer' : user.role}
-                        </span>
-                      </div>
-
-                      {user.id !== 'admin-default' && user.id !== currentUser?.id && (
-                        <button
-                          onClick={() => {
-                            if (confirm(`Remove ${user.name} from the team?`)) {
-                              removeAdminUser(user.id);
-                            }
-                          }}
-                          className="p-2 text-stone-500 hover:text-red-500 transition-colors"
-                          title="Remove team member"
-                        >
-                          <Trash2 size={16} />
-                        </button>
-                      )}
-                    </div>
+              <h1 className="text-3xl font-serif text-white">Team</h1>
+              <div className="bg-stone-900 p-8 border border-stone-800 rounded-lg space-y-4">
+                <p className="text-stone-400 text-sm">
+                  These email addresses can sign in to the Admin. Each one has its own password in Firebase Authentication.
+                  To add or remove someone, the list in <code className="text-copper-400">lib/admin-access.ts</code>, the Firebase security rules, and the Firebase Authentication users all need updating together.
+                </p>
+                <ul className="divide-y divide-stone-800">
+                  {ADMIN_EMAILS.map(email => (
+                    <li key={email} className="py-3 flex items-center justify-between">
+                      <span className="text-white">{email}</span>
+                      {email === currentUser?.email && <span className="text-xs text-copper-400 uppercase tracking-widest">You</span>}
+                    </li>
                   ))}
-
-                  {(!config.adminUsers || config.adminUsers.length === 0) && (
-                    <p className="text-stone-500 text-center py-8">No team members yet. Add one above.</p>
-                  )}
-                </div>
+                </ul>
               </div>
             </div>
           )}

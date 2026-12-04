@@ -79,24 +79,9 @@ export default function ReviewsSection({
     productName,
     productUrl
 }: ReviewsSectionProps) {
-    // Inject Review schema into the page
-    React.useEffect(() => {
-        if (!showSchema || reviews.length === 0) return;
-
-        const existingScript = document.getElementById('review-schema');
-        if (existingScript) existingScript.remove();
-
-        const script = document.createElement('script');
-        script.id = 'review-schema';
-        script.type = 'application/ld+json';
-        script.text = JSON.stringify(generateReviewSchema(reviews, productName, productUrl));
-        document.head.appendChild(script);
-
-        return () => {
-            const scriptToRemove = document.getElementById('review-schema');
-            if (scriptToRemove) scriptToRemove.remove();
-        };
-    }, [reviews, showSchema, productName, productUrl]);
+    // No Review/AggregateRating markup here: an average of six hand-picked
+    // reviews attached to a generic "Moscow Mix Products" item breaks Google's
+    // review-snippet guidelines. Product pages carry their own rating data.
 
     if (reviews.length === 0) return null;
 
